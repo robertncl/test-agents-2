@@ -1,0 +1,46 @@
+{
+  "$comment": [
+    "GitHub Copilot CLI local-sandbox configuration.",
+    "Lives at ~/.copilot/settings.json (override the dir with COPILOT_HOME).",
+    "The 'sandbox' block is what /sandbox edits interactively. Local sandboxing",
+    "is built on Microsoft MXC for cross-platform (macOS/Linux/Windows) isolation.",
+    "Field names below follow the documented /sandbox tabs (General/Filesystem/",
+    "Network); confirm exact keys against your CLI version with `/sandbox` since",
+    "the schema is evolving in public preview."
+  ],
+
+  "sandbox": {
+    "enabled": true,
+
+    "general": {
+      "allowKeychainAccess": false,
+      "clearPolicyOnExit": true
+    },
+
+    "filesystem": {
+      "includeWorkingDirectory": true,
+      "rules": [
+        { "path": "${workspaceFolder}", "access": "read-write" },
+        { "path": "~/.copilot",         "access": "read-write" },
+
+        { "path": "~/.ssh",             "access": "deny" },
+        { "path": "~/.aws",             "access": "deny" },
+        { "path": "~/.gnupg",           "access": "deny" },
+        { "path": "/etc/shadow",        "access": "deny" }
+      ]
+    },
+
+    "network": {
+      "allowOutbound": true,
+      "allowLocalNetwork": true,
+      "defaultAction": "deny",
+      "hostRules": [
+        { "host": "api.github.com",          "action": "allow" },
+        { "host": "*.githubcopilot.com",     "action": "allow" },
+        { "host": "localhost",               "action": "allow" },
+        { "host": "127.0.0.1",               "action": "allow" },
+        { "host": "example.com",             "action": "deny"  }
+      ]
+    }
+  }
+}

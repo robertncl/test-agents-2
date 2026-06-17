@@ -1,0 +1,8 @@
+# SPDX-License-Identifier: Apache-2.0
+# Allowed egress hosts (POSIX extended regex, matched against destination host).
+# Everything not listed here is denied by FilterDefaultDeny.
+^api\.github\.com$
+# Copilot/GitHub endpoints the agent legitimately needs (uncomment as required):
+# ^github\.com$
+# ^.*\.githubcopilot\.com$
+# ^api\.githubcopilot\.com$

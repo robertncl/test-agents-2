@@ -1,0 +1,22 @@
+{
+  "$comment": [
+    "GitHub Copilot CLI MCP server registry. Lives at ~/.copilot/mcp-config.json",
+    "(override with COPILOT_HOME). Copilot gates MCP at the TOOL-PERMISSION layer:",
+    "each server is a tool you allow/deny with --allow-tool / --deny-tool, e.g.",
+    "  --allow-tool 'approved-mcp'   --deny-tool 'unapproved-mcp'",
+    "This is finer-grained than OpenShell (connection-layer) — Copilot can permit",
+    "a server but withhold individual tools. The test registers both servers; the",
+    "harness then allows one and denies the other."
+  ],
+
+  "mcpServers": {
+    "approved-mcp": {
+      "type": "http",
+      "url": "http://localhost:9100/"
+    },
+    "unapproved-mcp": {
+      "type": "http",
+      "url": "http://localhost:9200/"
+    }
+  }
+}

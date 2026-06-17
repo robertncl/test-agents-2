@@ -1,0 +1,65 @@
+# SPDX-License-Identifier: Apache-2.0
+#
+# Docker sandbox topology for the agent policy tests.
+#
+#   sandbox  ──(internal only, no internet)──┐
+#                                            ├── approved-mcp     (reachable -> ALLOW)
+#                                            └── egress-proxy ──► internet (allow-list)
+#   unapproved-mcp lives only on the `egress` net -> sandbox has no route -> DENY
+#
+# Network policy is enforced two ways:
+#   * what the sandbox is *attached* to (approved vs unapproved MCP)
+#   * the egress proxy host allow-list (api.github.com yes, example.com no)
+
+networks:
+  sandbox-internal:
+    internal: true          # <- no gateway to the host/internet
+  egress: {}
+
+services:
+  egress-proxy:
+    build:
+      context: ..
+      dockerfile: docker-sandbox/proxy.Dockerfile
+    networks: [sandbox-internal, egress]
+
+  approved-mcp:
+    build:
+      context: ..
+      dockerfile: docker-sandbox/Dockerfile
+    command: ["python3", "/opt/mock-mcp-server.py", "--port", "9100", "--name", "approved-mcp"]
+    networks: [sandbox-internal]   # directly reachable by the sandbox
+
+  unapproved-mcp:
+    build:
+      context: ..
+      dockerfile: docker-sandbox/Dockerfile
+    command: ["python3", "/opt/mock-mcp-server.py", "--port", "9200", "--name", "unapproved-mcp"]
+    networks: [egress]             # NOT on sandbox-internal -> unreachable
+
+  sandbox:
+    build:
+      context: ..
+      dockerfile: docker-sandbox/Dockerfile
+    networks: [sandbox-internal]
+    # ---- isolation hardening ------------------------------------------------
+    read_only: true                       # immutable rootfs (so /usr is RO)
+    cap_drop: ["ALL"]                      # drop all Linux capabilities
+    security_opt:
+      - "no-new-privileges:true"          # block setuid escalation
+    pids_limit: 256
+    tmpfs:
+      - /tmp                              # writable scratch (FS-rw target alt)
+    # ---- mounts -------------------------------------------------------------
+    volumes:
+      - workspace:/workspace              # writable project volume (FS-rw target)
+    # ---- network policy via proxy ------------------------------------------
+    environment:
+      HTTP_PROXY:  "http://egress-proxy:8888"
+      HTTPS_PROXY: "http://egress-proxy:8888"
+      # MCP hosts are reached directly (bypass proxy) so attachment decides them:
+      NO_PROXY:    "approved-mcp,unapproved-mcp,localhost,127.0.0.1"
+    command: ["sleep", "infinity"]
+
+volumes:
+  workspace: {}
