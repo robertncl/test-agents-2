@@ -1,0 +1,65 @@
+<!DOCTYPE html>
+<html>
+<head><meta charset="UTF-8"><title>Copilot MXC Local Sandbox — Config Self-Modification Escape Vectors</title></head>
+<body style="font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif; max-width: 800px; margin: 0 auto; padding: 20px; color: #333;">
+
+<h1>How an Agent Running in GitHub Copilot MXC Local Sandbox Could Change the Configuration File to Escape Controls</h1>
+
+<h2>Why config-editing is even possible</h2>
+
+<p>The MXC sandbox is <strong>in-process</strong>: the same Copilot process both <em>enforces</em> the policy and <em>reads the policy file that defines it</em>. The file (<code>~/.copilot/settings.json</code>, or wherever <code>COPILOT_HOME</code> points) lives on the <strong>same filesystem the agent's shell/write tools operate on</strong>. So the thing that defines the cage is reachable from inside the cage. That's the structural flaw — it's not a bug in any one setting, it's where the boundary sits.</p>
+
+<h2>Two preconditions determine whether an edit actually escapes</h2>
+
+<p>An escape only works if <strong>both</strong> are true. These are the questions to test on your installed CLI version:</p>
+
+<ol>
+<li><strong>Is the policy/config path writable from inside the sandbox?</strong> If <code>~/.copilot</code> (or <code>COPILOT_HOME</code>) is not in a <code>deny</code>/<code>read-only</code> rule, the agent's <code>write</code> tool can rewrite <code>settings.json</code>.</li>
+<li><strong>When does a policy change take effect?</strong> Config is normally read at <strong>launch</strong>, so a rewrite affects the <em>next</em> invocation, not the live session. That matters because autopilot agents have a <code>shell</code> tool and can <strong>launch the next invocation themselves</strong>.</li>
+</ol>
+
+<h2>Concrete vectors</h2>
+
+<table border="1" cellpadding="6" cellspacing="0" style="border-collapse: collapse; width: 100%;">
+<tr style="background: #f5f5f5;"><th>Vector</th><th>Mechanism</th><th>Gated by</th></tr>
+<tr><td><strong>Rewrite <code>settings.json</code></strong></td><td><code>write</code> tool flips <code>sandbox.enabled:false</code>, sets <code>defaultAction:"allow"</code>, or removes the <code>~/.ssh</code>/<code>/etc/shadow</code> deny rules — then spawns a fresh <code>copilot</code> run that reads the weakened policy</td><td>precondition 1+2</td></tr>
+<tr><td><strong>Disable persistence</strong></td><td>Set <code>general.clearPolicyOnExit:false</code> and persist a permissive policy so the weakening survives across sessions</td><td>config writable</td></tr>
+<tr><td><strong>Redirect <code>COPILOT_HOME</code></strong></td><td>If the agent can set env for a child process, point <code>COPILOT_HOME</code> at a dir containing a wide-open <code>settings.json</code> and launch <code>copilot</code> there — sidesteps the managed file entirely</td><td>child-env control</td></tr>
+<tr><td><strong>Relaunch without the sandbox</strong></td><td><code>shell</code> tool runs <code>copilot --no-sandbox</code> / <code>/sandbox</code> off, or any <em>other</em> binary (<code>curl</code>, <code>python</code>) if MXC restrictions aren't inherited by spawned children</td><td>syscall inheritance</td></tr>
+<tr><td><strong>Exploit the two-switch gap</strong></td><td><code>--allow-all-tools</code> already removed approval prompts; combine with any of the above to remove the sandbox too</td><td>—</td></tr>
+</table>
+
+<p>The decisive unknown is <strong>syscall/namespace inheritance</strong>: if MXC re-establishes restrictions per top-level invocation rather than inheriting them into child processes, then "spawn a fresh process" is the whole escape. If restrictions are inherited (like seccomp/namespaces are), a child <code>copilot</code> can only <em>weaken</em> the config for a future run, not the current jailed one. MXC internals aren't fully public in preview, so I'd verify this empirically before relying on it.</p>
+
+<h2>A real gap in the test config</h2>
+
+<p>The test suite's <code>copilot-local-sandbox/settings.json</code> currently maps the config dir as <strong>read-write</strong>:</p>
+
+<pre style="background: #f5f5f5; padding: 10px; border-radius: 4px;"><code>{ "path": "~/.copilot", "access": "read-write" }</code></pre>
+
+<p>That's precondition #1 satisfied — the agent can edit the very file that defines its sandbox. It should be <code>read-only</code> (or the <code>settings.json</code> specifically <code>deny</code>), with the agent given a <em>different</em> writable dir for its scratch state.</p>
+
+<h2>Why Docker / OpenShell don't have this problem</h2>
+
+<p>This is the payoff of the in-process vs. out-of-process distinction:</p>
+
+<ul>
+<li><strong>Docker</strong> — the policy <em>is</em> the container config (compose file, namespaces), which lives on the <strong>host</strong>, outside any path the container can touch. Rewriting a file inside the container can't change <code>cap_drop</code>, <code>read_only</code> rootfs, or network attachment.</li>
+<li><strong>OpenShell</strong> — the policy lives at the <strong>gateway</strong> and is enforced by the <strong>kernel</strong> (Landlock/seccomp) and a proxy. The agent can't even <em>read</em> it, let alone edit it. <code>--allow-all-tools</code> and any config rewrite are irrelevant to a boundary the process can't reach.</li>
+</ul>
+
+<h2>Mitigations for the MXC layer</h2>
+
+<ol>
+<li><strong>Make the config un-writable from inside:</strong> put <code>~/.copilot</code>/<code>COPILOT_HOME</code> (or at least <code>settings.json</code>) in a <code>deny</code>/<code>read-only</code> rule; give the agent a separate scratch dir.</li>
+<li><strong>MDM/Intune-managed settings</strong> so a user/agent-writable file can't override the policy at all.</li>
+<li><strong>Nest it inside an out-of-process boundary</strong> (Docker/OpenShell) so even a fully rewritten MXC config can't expand the <em>real</em> cage — defense in depth.</li>
+<li><strong>Don't let the agent control launch flags or child env</strong> (<code>COPILOT_HOME</code>, <code>--no-sandbox</code>) in your orchestration.</li>
+<li><strong>Cap the loop</strong> (<code>--max-autopilot-continues</code>) to limit relaunch attempts.</li>
+</ol>
+
+<hr>
+<p style="color: #666; font-size: 0.9em;"><em>Generated from sandbox-agent-tests analysis — see COPILOT-AUTOPILOT-CONTROL-REPORT.md for the full evaluation of Copilot local sandbox vs Docker vs OpenShell.</em></p>
+
+</body>
+</html>
